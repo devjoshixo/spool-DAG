@@ -1,282 +1,255 @@
-package spool_test
+package spool
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
-	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"spool"
 )
 
-func TestEngine_Register(t *testing.T) {
-	t.Parallel()
+func waitForRun(t *testing.T, ctx context.Context, eng *Engine, runID string, timeout time.Duration) *RunRecord {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		run, err := eng.GetRun(ctx, runID)
+		if err != nil {
+			t.Fatalf("GetRun(%s): %v", runID, err)
+		}
+		if run.Status != WorkflowStatusRunning {
+			return run
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	run, _ := eng.GetRun(ctx, runID)
+	t.Fatalf("run %s timed out in status %v", runID, run)
+	return nil
+}
 
-	eng := spool.NewEngine()
-	if err := eng.Register("", noopHandler); !errors.Is(err, spool.ErrInvalidHandler) {
-		t.Fatalf("Register empty name error = %v, want ErrInvalidHandler", err)
+func TestEngine_RegisterAndSubmitValidation(t *testing.T) {
+	store := openTestSQLite(t)
+	eng := NewEngine(WithStore(store))
+
+	if err := eng.Register("", func(ctx context.Context, in json.RawMessage) (json.RawMessage, error) { return nil, nil }); !errors.Is(err, ErrInvalidHandler) {
+		t.Fatalf("empty handler name = %v, want ErrInvalidHandler", err)
 	}
-	if err := eng.Register("ok", nil); !errors.Is(err, spool.ErrInvalidHandler) {
-		t.Fatalf("Register nil handler error = %v, want ErrInvalidHandler", err)
+	if err := eng.Register("ok", nil); !errors.Is(err, ErrInvalidHandler) {
+		t.Fatalf("nil handler = %v, want ErrInvalidHandler", err)
 	}
-	if err := eng.Register("ok", noopHandler); err != nil {
-		t.Fatalf("Register valid error = %v", err)
+	noop := func(ctx context.Context, in json.RawMessage) (json.RawMessage, error) { return in, nil }
+	if err := eng.Register("ok", noop); err != nil {
+		t.Fatalf("Register ok: %v", err)
 	}
-	if err := eng.Register("ok", noopHandler); !errors.Is(err, spool.ErrInvalidHandler) {
-		t.Fatalf("Register duplicate error = %v, want ErrInvalidHandler", err)
+	if err := eng.Register("ok", noop); !errors.Is(err, ErrInvalidHandler) {
+		t.Fatalf("duplicate Register = %v, want ErrInvalidHandler", err)
+	}
+
+	if _, err := eng.Submit(context.Background(), Workflow{Steps: []Step{{ID: "a", Handler: "missing"}}}); !errors.Is(err, ErrUnknownHandler) {
+		t.Fatalf("Submit unknown handler = %v, want ErrUnknownHandler", err)
 	}
 }
 
-func TestEngine_Run_DiamondParallelAndOnce(t *testing.T) {
-	t.Parallel()
+func TestEngine_DiamondDAGAndMultiRunAcrossWorkers(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 
-	eng := spool.NewEngine()
+	store := openTestSQLite(t)
+	eng := NewEngine(WithStore(store))
 
-	var (
-		activeBranches atomic.Int32
-		maxParallel    atomic.Int32
-		shipCalls      atomic.Int32
-		mu             sync.Mutex
-		order          []string
-	)
-
-	record := func(id string) {
-		mu.Lock()
-		order = append(order, id)
-		mu.Unlock()
-	}
-
-	mustRegister(t, eng, "charge", func(_ context.Context, in json.RawMessage) (json.RawMessage, error) {
-		record("charge")
-		return json.RawMessage(`{"tx":"tx_1"}`), nil
-	})
-	mustRegister(t, eng, "branch", func(_ context.Context, in json.RawMessage) (json.RawMessage, error) {
-		cur := activeBranches.Add(1)
+	var inFlight atomic.Int32
+	var maxInFlight atomic.Int32
+	recordConcurrency := func(d time.Duration) {
+		cur := inFlight.Add(1)
 		for {
-			prev := maxParallel.Load()
-			if cur <= prev || maxParallel.CompareAndSwap(prev, cur) {
+			prev := maxInFlight.Load()
+			if cur <= prev || maxInFlight.CompareAndSwap(prev, cur) {
 				break
 			}
 		}
-		time.Sleep(30 * time.Millisecond)
-		activeBranches.Add(-1)
-		record(string(in))
-		return json.RawMessage(`{"ok":true}`), nil
+		time.Sleep(d)
+		inFlight.Add(-1)
+	}
+
+	_ = eng.Register("charge", func(ctx context.Context, in json.RawMessage) (json.RawMessage, error) {
+		// Mutate local input slice to verify bytes.Clone isolates persisted input.
+		if len(in) > 0 {
+			in[0] = 'X'
+		}
+		return json.RawMessage(`{"paid":true}`), nil
 	})
-	mustRegister(t, eng, "ship", func(_ context.Context, _ json.RawMessage) (json.RawMessage, error) {
-		shipCalls.Add(1)
-		record("ship")
+	_ = eng.Register("reserve", func(ctx context.Context, in json.RawMessage) (json.RawMessage, error) {
+		recordConcurrency(40 * time.Millisecond)
+		return json.RawMessage(`{"reserved":true}`), nil
+	})
+	_ = eng.Register("email", func(ctx context.Context, in json.RawMessage) (json.RawMessage, error) {
+		recordConcurrency(40 * time.Millisecond)
+		return json.RawMessage(`{"emailed":true}`), nil
+	})
+	_ = eng.Register("ship", func(ctx context.Context, in json.RawMessage) (json.RawMessage, error) {
+		var merged map[string]json.RawMessage
+		if err := json.Unmarshal(in, &merged); err != nil {
+			return nil, err
+		}
+		if len(merged["reserve"]) == 0 || len(merged["email"]) == 0 {
+			return nil, errors.New("missing parent outputs")
+		}
 		return json.RawMessage(`{"shipped":true}`), nil
 	})
 
-	wf := spool.Workflow{
-		ID: "checkout-1",
-		Steps: []spool.Step{
-			{ID: "charge", Handler: "charge", Input: json.RawMessage(`{"amt":500}`)},
-			{ID: "reserve", Handler: "branch", DependsOn: []string{"charge"}, Input: json.RawMessage(`"reserve"`)},
-			{ID: "email", Handler: "branch", DependsOn: []string{"charge"}, Input: json.RawMessage(`"email"`)},
+	wfID, err := eng.Submit(ctx, Workflow{
+		Steps: []Step{
+			{ID: "charge", Handler: "charge"},
+			{ID: "reserve", Handler: "reserve", DependsOn: []string{"charge"}},
+			{ID: "email", Handler: "email", DependsOn: []string{"charge"}},
 			{ID: "ship", Handler: "ship", DependsOn: []string{"reserve", "email"}},
 		},
+	})
+	if err != nil || wfID == "" {
+		t.Fatalf("Submit = (%q, %v)", wfID, err)
 	}
 
-	res, err := eng.Run(context.Background(), wf)
+	run1, err := eng.Trigger(ctx, wfID, json.RawMessage(`{"order":101}`))
 	if err != nil {
-		t.Fatalf("Run() unexpected error: %v", err)
+		t.Fatalf("Trigger run1: %v", err)
 	}
-	if res.Status != spool.WorkflowStatusCompleted {
-		t.Fatalf("res.Status = %q, want completed", res.Status)
+	run2, err := eng.Trigger(ctx, wfID, json.RawMessage(`{"order":102}`))
+	if err != nil {
+		t.Fatalf("Trigger run2: %v", err)
 	}
-	if maxParallel.Load() != 2 {
-		t.Fatalf("maxParallel = %d, want 2 (reserve and email concurrent)", maxParallel.Load())
+
+	w1 := NewWorker(eng, WorkerConfig{WorkerID: "worker-1", Concurrency: 2, PollInterval: 5 * time.Millisecond, LeaseTTL: 500 * time.Millisecond})
+	w2 := NewWorker(eng, WorkerConfig{WorkerID: "worker-2", Concurrency: 2, PollInterval: 5 * time.Millisecond, LeaseTTL: 500 * time.Millisecond, DisableReaper: true})
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { defer wg.Done(); _ = w1.Run(ctx) }()
+	go func() { defer wg.Done(); _ = w2.Run(ctx) }()
+
+	r1 := waitForRun(t, ctx, eng, run1, 3*time.Second)
+	r2 := waitForRun(t, ctx, eng, run2, 3*time.Second)
+	cancel()
+	wg.Wait()
+
+	if r1.Status != WorkflowStatusCompleted || r2.Status != WorkflowStatusCompleted {
+		t.Fatalf("statuses = (%s, %s), want completed", r1.Status, r2.Status)
 	}
-	if shipCalls.Load() != 1 {
-		t.Fatalf("shipCalls = %d, want 1", shipCalls.Load())
+	if string(r1.Input) != `{"order":101}` || string(r2.Input) != `{"order":102}` {
+		t.Fatalf("run inputs mutated: %s, %s", r1.Input, r2.Input)
 	}
-	if order[0] != "charge" || order[len(order)-1] != "ship" {
-		t.Fatalf("unexpected execution order: %v", order)
+	if maxInFlight.Load() < 2 {
+		t.Fatalf("maxInFlight = %d, want >= 2 parallel steps", maxInFlight.Load())
 	}
-	if string(res.Steps["charge"].Input) != `{"amt":500}` || string(res.Steps["charge"].Output) != `{"tx":"tx_1"}` {
-		t.Fatalf("unexpected charge IO: %+v", res.Steps["charge"])
-	}
-	if res.Duration <= 0 || res.Steps["reserve"].Duration <= 0 {
-		t.Fatalf("expected positive durations, got workflow=%v reserve=%v", res.Duration, res.Steps["reserve"].Duration)
+
+	history, err := eng.ListRuns(context.Background(), wfID)
+	if err != nil || len(history) != 2 {
+		t.Fatalf("ListRuns = (%d, %v), want 2", len(history), err)
 	}
 }
 
-func TestEngine_Run_FailFastCancelsSibling(t *testing.T) {
-	t.Parallel()
+func TestEngine_FailFastCancelsSiblingViaHeartbeat(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 
-	eng := spool.NewEngine()
-	errBoom := errors.New("card declined")
+	store := openTestSQLite(t)
+	eng := NewEngine(WithStore(store), WithDefaultRetry(RetryPolicy{MaxAttempts: 1}))
+
 	siblingCancelled := make(chan struct{})
-
-	mustRegister(t, eng, "root", noopHandler)
-	mustRegister(t, eng, "fail", func(_ context.Context, _ json.RawMessage) (json.RawMessage, error) {
+	_ = eng.Register("fail_fast", func(ctx context.Context, in json.RawMessage) (json.RawMessage, error) {
 		time.Sleep(15 * time.Millisecond)
-		return nil, errBoom
+		return nil, NonRetryable(errors.New("boom"))
 	})
-	mustRegister(t, eng, "slow", func(ctx context.Context, _ json.RawMessage) (json.RawMessage, error) {
+	_ = eng.Register("slow_sibling", func(ctx context.Context, in json.RawMessage) (json.RawMessage, error) {
 		<-ctx.Done()
 		close(siblingCancelled)
 		return nil, ctx.Err()
 	})
-	mustRegister(t, eng, "after", noopHandler)
 
-	wf := spool.Workflow{
-		ID: "fail-fast",
-		Steps: []spool.Step{
-			{ID: "A", Handler: "root"},
-			{ID: "B", Handler: "fail", DependsOn: []string{"A"}},
-			{ID: "C", Handler: "slow", DependsOn: []string{"A"}},
-			{ID: "D", Handler: "after", DependsOn: []string{"B", "C"}},
+	wfID, err := eng.Submit(ctx, Workflow{
+		DrainOnFail: false,
+		Steps: []Step{
+			{ID: "a", Handler: "fail_fast"},
+			{ID: "b", Handler: "slow_sibling"},
 		},
+	})
+	if err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+	runID, err := eng.Trigger(ctx, wfID, nil)
+	if err != nil {
+		t.Fatalf("Trigger: %v", err)
 	}
 
-	res, err := eng.Run(context.Background(), wf)
-	if !errors.Is(err, errBoom) {
-		t.Fatalf("Run() error = %v, want %v", err, errBoom)
-	}
+	w := NewWorker(eng, WorkerConfig{
+		Concurrency:       2,
+		PollInterval:      5 * time.Millisecond,
+		LeaseTTL:          150 * time.Millisecond,
+		HeartbeatInterval: 20 * time.Millisecond,
+		ReaperInterval:    50 * time.Millisecond,
+	})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() { defer wg.Done(); _ = w.Run(ctx) }()
+
 	select {
 	case <-siblingCancelled:
-	default:
-		t.Fatal("expected sibling C to be cancelled under fail-fast default")
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for Heartbeat to cancel slow sibling")
 	}
 
-	if res.Status != spool.WorkflowStatusFailed {
-		t.Fatalf("res.Status = %q, want failed", res.Status)
-	}
-	if res.Steps["B"].Status != spool.StepStatusFailed {
-		t.Fatalf("B.Status = %q, want failed", res.Steps["B"].Status)
-	}
-	if res.Steps["C"].Status != spool.StepStatusCancelled {
-		t.Fatalf("C.Status = %q, want cancelled", res.Steps["C"].Status)
-	}
-	if res.Steps["D"].Status != spool.StepStatusNotStarted {
-		t.Fatalf("D.Status = %q, want not_started", res.Steps["D"].Status)
+	run := waitForRun(t, ctx, eng, runID, 2*time.Second)
+	cancel()
+	wg.Wait()
+
+	if run.Status != WorkflowStatusFailed || run.Steps["b"].Status != StepStatusCancelled {
+		t.Fatalf("unexpected run state: status=%s b=%s", run.Status, run.Steps["b"].Status)
 	}
 }
 
-func TestEngine_Run_DrainOnFailLetsSiblingsFinish(t *testing.T) {
-	t.Parallel()
-
-	eng := spool.NewEngine()
-	errB := errors.New("b failed")
-	errC := errors.New("c failed")
-
-	mustRegister(t, eng, "root", noopHandler)
-	mustRegister(t, eng, "failB", func(_ context.Context, _ json.RawMessage) (json.RawMessage, error) {
-		time.Sleep(10 * time.Millisecond)
-		return nil, errB
-	})
-	mustRegister(t, eng, "failC", func(ctx context.Context, _ json.RawMessage) (json.RawMessage, error) {
-		select {
-		case <-time.After(35 * time.Millisecond):
-			return nil, errC
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-	})
-	mustRegister(t, eng, "after", noopHandler)
-
-	wf := spool.Workflow{
-		ID:          "drain",
-		DrainOnFail: true,
-		Steps: []spool.Step{
-			{ID: "A", Handler: "root"},
-			{ID: "B", Handler: "failB", DependsOn: []string{"A"}},
-			{ID: "C", Handler: "failC", DependsOn: []string{"A"}},
-			{ID: "D", Handler: "after", DependsOn: []string{"B", "C"}},
-		},
-	}
-
-	res, err := eng.Run(context.Background(), wf)
-	if !errors.Is(err, errB) || !errors.Is(err, errC) {
-		t.Fatalf("Run() error = %v, want both %v and %v", err, errB, errC)
-	}
-	if res.Steps["C"].Status != spool.StepStatusFailed {
-		t.Fatalf("C.Status = %q, want failed (not cancelled)", res.Steps["C"].Status)
-	}
-	if res.Steps["D"].Status != spool.StepStatusNotStarted {
-		t.Fatalf("D.Status = %q, want not_started", res.Steps["D"].Status)
-	}
-}
-
-func TestEngine_Run_PanicRecoveredAndInputCloned(t *testing.T) {
-	t.Parallel()
-
-	eng := spool.NewEngine()
-	mustRegister(t, eng, "mutator", func(_ context.Context, in json.RawMessage) (json.RawMessage, error) {
-		in[0] = 'X'
-		return json.RawMessage(`{"mutated":true}`), nil
-	})
-	mustRegister(t, eng, "panicker", func(_ context.Context, _ json.RawMessage) (json.RawMessage, error) {
-		panic("boom")
-	})
-
-	wf := spool.Workflow{
-		ID: "safety",
-		Steps: []spool.Step{
-			{ID: "mutate", Handler: "mutator", Input: json.RawMessage(`{"k":1}`)},
-			{ID: "panic", Handler: "panicker", DependsOn: []string{"mutate"}},
-		},
-	}
-
-	res, err := eng.Run(context.Background(), wf)
-	if !errors.Is(err, spool.ErrStepPanicked) {
-		t.Fatalf("Run() error = %v, want ErrStepPanicked", err)
-	}
-	if string(res.Steps["mutate"].Input) != `{"k":1}` {
-		t.Fatalf("StepResult.Input was mutated: %q", res.Steps["mutate"].Input)
-	}
-	if res.Steps["panic"].Status != spool.StepStatusFailed {
-		t.Fatalf("panic.Status = %q, want failed", res.Steps["panic"].Status)
-	}
-}
-
-func TestEngine_Run_CallerContextCancelAndNoLeak(t *testing.T) {
-	eng := spool.NewEngine()
-	mustRegister(t, eng, "blocked", func(ctx context.Context, _ json.RawMessage) (json.RawMessage, error) {
-		<-ctx.Done()
-		return nil, ctx.Err()
-	})
-	mustRegister(t, eng, "after", noopHandler)
-
-	wf := spool.Workflow{
-		ID: "cancel-me",
-		Steps: []spool.Step{
-			{ID: "S1", Handler: "blocked"},
-			{ID: "S2", Handler: "after", DependsOn: []string{"S1"}},
-		},
-	}
-
-	beforeGoroutines := runtime.NumGoroutine()
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+func TestEngine_PanicRecoveryAndDrainOnFail(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	res, err := eng.Run(ctx, wf)
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("Run() error = %v, want DeadlineExceeded", err)
+	store := openTestSQLite(t)
+	eng := NewEngine(WithStore(store), WithDefaultRetry(RetryPolicy{MaxAttempts: 1}))
+
+	_ = eng.Register("panicker", func(ctx context.Context, in json.RawMessage) (json.RawMessage, error) {
+		panic("unexpected nil")
+	})
+	_ = eng.Register("slow_ok", func(ctx context.Context, in json.RawMessage) (json.RawMessage, error) {
+		time.Sleep(50 * time.Millisecond)
+		return json.RawMessage(`{"finished":true}`), nil
+	})
+
+	wfID, err := eng.Submit(ctx, Workflow{
+		DrainOnFail: true,
+		Steps: []Step{
+			{ID: "p", Handler: "panicker"},
+			{ID: "s", Handler: "slow_ok"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Submit: %v", err)
 	}
-	if res.Status != spool.WorkflowStatusCancelled {
-		t.Fatalf("res.Status = %q, want cancelled", res.Status)
-	}
-	if res.Steps["S1"].Status != spool.StepStatusCancelled || res.Steps["S2"].Status != spool.StepStatusNotStarted {
-		t.Fatalf("unexpected step statuses: S1=%q S2=%q", res.Steps["S1"].Status, res.Steps["S2"].Status)
+	runID, err := eng.Trigger(ctx, wfID, nil)
+	if err != nil {
+		t.Fatalf("Trigger: %v", err)
 	}
 
-	time.Sleep(10 * time.Millisecond)
-	if after := runtime.NumGoroutine(); after > beforeGoroutines {
-		t.Fatalf("goroutine leak: before=%d after=%d", beforeGoroutines, after)
-	}
-}
+	w := NewWorker(eng, WorkerConfig{Concurrency: 2, PollInterval: 5 * time.Millisecond, LeaseTTL: 500 * time.Millisecond})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() { defer wg.Done(); _ = w.Run(ctx) }()
 
-func mustRegister(t *testing.T, eng *spool.Engine, name string, fn spool.Handler) {
-	t.Helper()
-	if err := eng.Register(name, fn); err != nil {
-		t.Fatalf("Register(%q) unexpected error: %v", name, err)
+	run := waitForRun(t, ctx, eng, runID, 3*time.Second)
+	cancel()
+	wg.Wait()
+
+	if run.Status != WorkflowStatusFailed {
+		t.Fatalf("run.Status = %s, want failed", run.Status)
+	}
+	if run.Steps["p"].Status != StepStatusFailed || run.Steps["s"].Status != StepStatusCompleted {
+		t.Fatalf("unexpected step statuses: p=%s s=%s", run.Steps["p"].Status, run.Steps["s"].Status)
 	}
 }

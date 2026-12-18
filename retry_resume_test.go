@@ -1,294 +1,144 @@
-package spool_test
+package spool
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"spool"
 )
 
-func TestEngine_RetriesTransientAndSucceeds(t *testing.T) {
-	t.Parallel()
+func TestWorker_RetryThenSucceedAndNonRetryableDLQ(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 
-	st, _ := openTestSQLite(t)
-	eng := spool.NewEngine(
-		spool.WithStore(st),
-		spool.WithDefaultRetry(spool.RetryPolicy{
-			MaxAttempts: 3,
-			BaseBackoff: 10 * time.Millisecond,
-			MaxBackoff:  50 * time.Millisecond,
-		}),
+	store := openTestSQLite(t)
+	eng := NewEngine(
+		WithStore(store),
+		WithDefaultRetry(RetryPolicy{MaxAttempts: 3, BaseBackoff: 10 * time.Millisecond, MaxBackoff: 25 * time.Millisecond}),
 	)
 
-	var calls atomic.Int32
-	mustRegister(t, eng, "flaky", func(_ context.Context, _ json.RawMessage) (json.RawMessage, error) {
-		n := calls.Add(1)
+	var flakyCalls atomic.Int32
+	_ = eng.Register("flaky", func(ctx context.Context, in json.RawMessage) (json.RawMessage, error) {
+		n := flakyCalls.Add(1)
 		if n < 3 {
-			return nil, errors.New("503 upstream timeout")
+			return nil, errors.New("503 service unavailable")
 		}
 		return json.RawMessage(`{"ok":true}`), nil
 	})
-
-	res, err := eng.Run(context.Background(), spool.Workflow{
-		ID:    "wf-retry-ok",
-		Steps: []spool.Step{{ID: "s1", Handler: "flaky"}},
+	_ = eng.Register("perm_fail", func(ctx context.Context, in json.RawMessage) (json.RawMessage, error) {
+		return nil, NonRetryable(errors.New("insufficient balance"))
 	})
+
+	wfOK, err := eng.Submit(ctx, Workflow{Steps: []Step{{ID: "s1", Handler: "flaky"}}})
 	if err != nil {
-		t.Fatalf("Run() error = %v", err)
+		t.Fatalf("Submit wfOK: %v", err)
 	}
-	if calls.Load() != 3 || res.Steps["s1"].Attempt != 3 || res.Status != spool.WorkflowStatusCompleted {
-		t.Fatalf("unexpected retry outcome: calls=%d step=%+v status=%q", calls.Load(), res.Steps["s1"], res.Status)
+	wfDLQ, err := eng.Submit(ctx, Workflow{Steps: []Step{{ID: "s2", Handler: "perm_fail"}}})
+	if err != nil {
+		t.Fatalf("Submit wfDLQ: %v", err)
 	}
 
-	dlq, err := st.ListDLQ(context.Background())
-	if err != nil {
-		t.Fatalf("ListDLQ() error = %v", err)
+	runOK, _ := eng.Trigger(ctx, wfOK, nil)
+	runDLQ, _ := eng.Trigger(ctx, wfDLQ, nil)
+
+	w := NewWorker(eng, WorkerConfig{Concurrency: 2, PollInterval: 5 * time.Millisecond, LeaseTTL: 500 * time.Millisecond})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() { defer wg.Done(); _ = w.Run(ctx) }()
+
+	rOK := waitForRun(t, ctx, eng, runOK, 3*time.Second)
+	rDLQ := waitForRun(t, ctx, eng, runDLQ, 3*time.Second)
+	cancel()
+	wg.Wait()
+
+	if rOK.Status != WorkflowStatusCompleted || rOK.Steps["s1"].Attempt != 3 {
+		t.Fatalf("unexpected flaky run: status=%s attempts=%d", rOK.Status, rOK.Steps["s1"].Attempt)
 	}
-	if len(dlq) != 0 {
-		t.Fatalf("expected empty DLQ, got %+v", dlq)
+	if rDLQ.Status != WorkflowStatusFailed || rDLQ.Steps["s2"].Attempt != 1 {
+		t.Fatalf("unexpected DLQ run: status=%s attempts=%d", rDLQ.Status, rDLQ.Steps["s2"].Attempt)
+	}
+
+	dlq, err := store.ListDLQ(context.Background())
+	if err != nil || len(dlq) != 1 || dlq[0].RunID != runDLQ {
+		t.Fatalf("unexpected DLQ: %+v, err=%v", dlq, err)
 	}
 }
 
-func TestEngine_NonRetryableSkipsRetriesAndPushesDLQ(t *testing.T) {
-	t.Parallel()
+func TestWorker_ZombieFencedOutAfterLeaseExpiryAndReap(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 
-	st, _ := openTestSQLite(t)
-	eng := spool.NewEngine(
-		spool.WithStore(st),
-		spool.WithDefaultRetry(spool.RetryPolicy{
-			MaxAttempts: 3,
-			BaseBackoff: 5 * time.Millisecond,
-			MaxBackoff:  20 * time.Millisecond,
-		}),
-	)
+	store := openTestSQLite(t)
+	eng := NewEngine(WithStore(store), WithDefaultRetry(RetryPolicy{MaxAttempts: 2}))
 
-	errLowBalance := errors.New("insufficient balance")
-	var calls atomic.Int32
-	mustRegister(t, eng, "charge", func(_ context.Context, _ json.RawMessage) (json.RawMessage, error) {
-		calls.Add(1)
-		return nil, spool.NonRetryable(errLowBalance)
-	})
-	mustRegister(t, eng, "ship", noopHandler)
+	var execCount atomic.Int32
+	zombieStarted := make(chan struct{})
+	releaseZombie := make(chan struct{})
 
-	res, err := eng.Run(context.Background(), spool.Workflow{
-		ID: "wf-nonretry",
-		Steps: []spool.Step{
-			{ID: "charge", Handler: "charge", Input: json.RawMessage(`{"amt":999}`)},
-			{ID: "ship", Handler: "ship", DependsOn: []string{"charge"}},
-		},
-	})
-	if !errors.Is(err, errLowBalance) || !spool.IsNonRetryable(err) {
-		t.Fatalf("Run() error = %v, want non-retryable %v", err, errLowBalance)
-	}
-	if calls.Load() != 1 {
-		t.Fatalf("expected 1 attempt on non-retryable error, got %d", calls.Load())
-	}
-	if res.Steps["ship"].Status != spool.StepStatusNotStarted {
-		t.Fatalf("ship.Status = %q, want not_started", res.Steps["ship"].Status)
-	}
-
-	dlq, err := st.ListDLQ(context.Background())
-	if err != nil {
-		t.Fatalf("ListDLQ() error = %v", err)
-	}
-	if len(dlq) != 1 || dlq[0].StepID != "charge" || dlq[0].Attempts != 1 {
-		t.Fatalf("unexpected DLQ: %+v", dlq)
-	}
-}
-
-func TestEngine_ExhaustedRetriesPushDLQ(t *testing.T) {
-	t.Parallel()
-
-	st, _ := openTestSQLite(t)
-	eng := spool.NewEngine(
-		spool.WithStore(st),
-		spool.WithDefaultRetry(spool.RetryPolicy{
-			MaxAttempts: 3,
-			BaseBackoff: 5 * time.Millisecond,
-			MaxBackoff:  10 * time.Millisecond,
-		}),
-	)
-
-	var calls atomic.Int32
-	mustRegister(t, eng, "always_fail", func(_ context.Context, _ json.RawMessage) (json.RawMessage, error) {
-		calls.Add(1)
-		return nil, errors.New("connection refused")
-	})
-
-	res, err := eng.Run(context.Background(), spool.Workflow{
-		ID: "wf-dlq",
-		Steps: []spool.Step{{
-			ID:      "s1",
-			Handler: "always_fail",
-			Retry:   spool.RetryPolicy{MaxAttempts: 2},
-		}},
-	})
-	if err == nil || res.Status != spool.WorkflowStatusFailed {
-		t.Fatalf("expected workflow failure, got status=%q err=%v", res.Status, err)
-	}
-	if calls.Load() != 2 {
-		t.Fatalf("expected step-level MaxAttempts=2, got %d calls", calls.Load())
-	}
-
-	dlq, err := st.ListDLQ(context.Background())
-	if err != nil {
-		t.Fatalf("ListDLQ() error = %v", err)
-	}
-	if len(dlq) != 1 || dlq[0].Attempts != 2 || dlq[0].LastError != "connection refused" {
-		t.Fatalf("unexpected DLQ entry: %+v", dlq)
-	}
-}
-
-func TestEngine_CrashResumeSkipsCompletedAndRunsDiamond(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-	st, path := openTestSQLite(t)
-
-	wf := spool.Workflow{
-		ID: "wf-crash",
-		Steps: []spool.Step{
-			{ID: "charge", Handler: "charge"},
-			{ID: "reserve", Handler: "reserve", DependsOn: []string{"charge"}},
-			{ID: "email", Handler: "email", DependsOn: []string{"charge"}},
-			{ID: "ship", Handler: "ship", DependsOn: []string{"reserve", "email"}},
-		},
-	}
-
-	t0 := time.Now().UTC().Add(-time.Second)
-	err := st.CreateWorkflow(ctx, wf, []spool.StepRecord{
-		{StepID: "charge", Handler: "charge", Status: spool.StepStatusCompleted, Attempt: 1, Output: json.RawMessage(`{"tx":"tx_saved"}`), StartedAt: t0, FinishedAt: t0.Add(5 * time.Millisecond)},
-		{StepID: "reserve", Handler: "reserve", Status: spool.StepStatusRunning, Attempt: 1, StartedAt: t0.Add(6 * time.Millisecond)},
-		{StepID: "email", Handler: "email", Status: spool.StepStatusNotStarted},
-		{StepID: "ship", Handler: "ship", Status: spool.StepStatusNotStarted},
-	}, t0)
-	if err != nil {
-		t.Fatalf("CreateWorkflow() error = %v", err)
-	}
-	if err := st.Close(); err != nil {
-		t.Fatalf("Close() error = %v", err)
-	}
-
-	reopened, err := spool.OpenSQLite(path)
-	if err != nil {
-		t.Fatalf("OpenSQLite() error = %v", err)
-	}
-	defer func() { _ = reopened.Close() }()
-
-	eng := spool.NewEngine(
-		spool.WithStore(reopened),
-		spool.WithDefaultRetry(spool.RetryPolicy{MaxAttempts: 3, BaseBackoff: 5 * time.Millisecond, MaxBackoff: 10 * time.Millisecond}),
-	)
-
-	var chargeCalls, reserveCalls, emailCalls, shipCalls atomic.Int32
-	mustRegister(t, eng, "charge", func(_ context.Context, _ json.RawMessage) (json.RawMessage, error) {
-		chargeCalls.Add(1)
-		return nil, nil
-	})
-	mustRegister(t, eng, "reserve", func(_ context.Context, _ json.RawMessage) (json.RawMessage, error) {
-		reserveCalls.Add(1)
-		return json.RawMessage(`{"reserved":true}`), nil
-	})
-	mustRegister(t, eng, "email", func(_ context.Context, _ json.RawMessage) (json.RawMessage, error) {
-		emailCalls.Add(1)
-		return json.RawMessage(`{"sent":true}`), nil
-	})
-	mustRegister(t, eng, "ship", func(_ context.Context, _ json.RawMessage) (json.RawMessage, error) {
-		shipCalls.Add(1)
-		return json.RawMessage(`{"shipped":true}`), nil
-	})
-
-	res, err := eng.Resume(ctx, "wf-crash")
-	if err != nil {
-		t.Fatalf("Resume() error = %v", err)
-	}
-	if res.Status != spool.WorkflowStatusCompleted {
-		t.Fatalf("res.Status = %q, want completed", res.Status)
-	}
-	if chargeCalls.Load() != 0 {
-		t.Fatalf("chargeCalls = %d, want 0 (completed step must not re-run)", chargeCalls.Load())
-	}
-	if string(res.Steps["charge"].Output) != `{"tx":"tx_saved"}` {
-		t.Fatalf("lost saved charge output: %q", res.Steps["charge"].Output)
-	}
-	if reserveCalls.Load() != 1 || res.Steps["reserve"].Attempt != 2 {
-		t.Fatalf("expected reserve Attempt=2 (1+1), got calls=%d attempt=%d", reserveCalls.Load(), res.Steps["reserve"].Attempt)
-	}
-	if emailCalls.Load() != 1 || shipCalls.Load() != 1 {
-		t.Fatalf("expected email=1 ship=1, got email=%d ship=%d", emailCalls.Load(), shipCalls.Load())
-	}
-}
-
-func TestEngine_CrashAtMaxAttemptsGoesToDLQOnResume(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-	st, _ := openTestSQLite(t)
-
-	wf := spool.Workflow{
-		ID:    "wf-poison",
-		Steps: []spool.Step{{ID: "bad", Handler: "bad"}},
-	}
-	if err := st.CreateWorkflow(ctx, wf, []spool.StepRecord{
-		{StepID: "bad", Handler: "bad", Status: spool.StepStatusRunning, Attempt: 3, StartedAt: time.Now().UTC()},
-	}, time.Now().UTC()); err != nil {
-		t.Fatalf("CreateWorkflow() error = %v", err)
-	}
-
-	eng := spool.NewEngine(spool.WithStore(st))
-	var calls atomic.Int32
-	mustRegister(t, eng, "bad", func(_ context.Context, _ json.RawMessage) (json.RawMessage, error) {
-		calls.Add(1)
-		return nil, nil
-	})
-
-	res, err := eng.Resume(ctx, "wf-poison")
-	if err == nil || res.Status != spool.WorkflowStatusFailed {
-		t.Fatalf("expected failed workflow, got status=%q err=%v", res.Status, err)
-	}
-	if calls.Load() != 0 {
-		t.Fatalf("expected 0 executions after crashing at max attempts, got %d", calls.Load())
-	}
-
-	dlq, err := st.ListDLQ(ctx)
-	if err != nil {
-		t.Fatalf("ListDLQ() error = %v", err)
-	}
-	if len(dlq) != 1 || dlq[0].WorkflowID != "wf-poison" || dlq[0].Attempts != 3 {
-		t.Fatalf("unexpected DLQ: %+v", dlq)
-	}
-}
-
-func TestEngine_ResumeAll_ConcurrentWorkflows(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-	st, _ := openTestSQLite(t)
-
-	t0 := time.Now().UTC()
-	for _, id := range []string{"wf-r1", "wf-r2"} {
-		wf := spool.Workflow{ID: id, Steps: []spool.Step{{ID: "s1", Handler: "work"}}}
-		if err := st.CreateWorkflow(ctx, wf, []spool.StepRecord{{StepID: "s1", Handler: "work", Status: spool.StepStatusNotStarted}}, t0); err != nil {
-			t.Fatalf("CreateWorkflow(%s) error = %v", id, err)
+	_ = eng.Register("work", func(ctx context.Context, in json.RawMessage) (json.RawMessage, error) {
+		n := execCount.Add(1)
+		if n == 1 {
+			close(zombieStarted)
+			<-releaseZombie
+			return json.RawMessage(`{"from":"zombie"}`), nil
 		}
-	}
-
-	eng := spool.NewEngine(spool.WithStore(st))
-	var workCalls atomic.Int32
-	mustRegister(t, eng, "work", func(_ context.Context, _ json.RawMessage) (json.RawMessage, error) {
-		workCalls.Add(1)
-		return json.RawMessage(`{"done":true}`), nil
+		return json.RawMessage(`{"from":"healthy"}`), nil
 	})
 
-	results, err := eng.ResumeAll(ctx)
+	wfID, err := eng.Submit(ctx, Workflow{Steps: []Step{{ID: "step", Handler: "work"}}})
 	if err != nil {
-		t.Fatalf("ResumeAll() error = %v", err)
+		t.Fatalf("Submit: %v", err)
 	}
-	if len(results) != 2 || workCalls.Load() != 2 {
-		t.Fatalf("unexpected ResumeAll results=%d calls=%d", len(results), workCalls.Load())
+	runID, err := eng.Trigger(ctx, wfID, nil)
+	if err != nil {
+		t.Fatalf("Trigger: %v", err)
+	}
+
+	// Simulate worker-1 claiming the step with a short 50ms lease and then freezing without heartbeating.
+	claim1, err := store.ClaimStep(ctx, "zombie-worker", 50*time.Millisecond, time.Now().UTC())
+	if err != nil || claim1 == nil {
+		t.Fatalf("ClaimStep zombie = (%+v, %v)", claim1, err)
+	}
+
+	// Run zombie handler in background, wait past its 50ms lease, then start healthy worker + reaper.
+	zombieDone := make(chan struct{})
+	go func() {
+		defer close(zombieDone)
+		fn, _ := eng.handlerFor(claim1.Handler)
+		out, _ := invokeSafely(ctx, fn, claim1.Input)
+		_ = store.CompleteStep(ctx, claim1.RunID, claim1.StepID, "zombie-worker", claim1.FenceToken, out, time.Now().UTC())
+	}()
+
+	<-zombieStarted
+	time.Sleep(80 * time.Millisecond)
+
+	healthy := NewWorker(eng, WorkerConfig{
+		WorkerID:       "healthy-worker",
+		Concurrency:    1,
+		PollInterval:   5 * time.Millisecond,
+		LeaseTTL:       500 * time.Millisecond,
+		ReaperInterval: 10 * time.Millisecond,
+	})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() { defer wg.Done(); _ = healthy.Run(ctx) }()
+
+	run := waitForRun(t, ctx, eng, runID, 3*time.Second)
+
+	// Unfreeze zombie worker; its late CompleteStep with fence_token=1 must not overwrite healthy worker's output.
+	close(releaseZombie)
+	<-zombieDone
+	cancel()
+	wg.Wait()
+
+	finalRun, err := eng.GetRun(context.Background(), runID)
+	if err != nil {
+		t.Fatalf("GetRun: %v", err)
+	}
+	if run.Status != WorkflowStatusCompleted || string(finalRun.Steps["step"].Output) != `{"from":"healthy"}` {
+		t.Fatalf("zombie overwrote healthy result: output=%s", finalRun.Steps["step"].Output)
 	}
 }

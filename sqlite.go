@@ -503,7 +503,7 @@ func verifyFencedStep(ctx context.Context, conn *sql.Conn, runID, stepID, worker
 		return fencedStepState{}, fmt.Errorf("run %q status=%s: %w", runID, runStatus, ErrRunNotRunning)
 	}
 	if StepStatus(stepStatus) != StepStatusRunning {
-		return fencedStepState{}, fmt.Errorf("%q/%q status=%s: %w", runID, stepID, ErrStaleLease)
+		return fencedStepState{}, fmt.Errorf("%q/%q status=%s: %w", runID, stepID, stepStatus, ErrStaleLease)
 	}
 	st.drainOnFail = drainInt != 0
 	return st, nil
