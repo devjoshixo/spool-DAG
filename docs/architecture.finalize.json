@@ -5,16 +5,16 @@
   "status": "pass",
   "type": "explainer",
   "quality": "showcase",
-  "startedAt": "2026-12-16T21:40:40.529Z",
+  "startedAt": "2026-12-18T19:56:12.998Z",
   "specification": {
     "path": "/mnt/data/Code/Personal/spool/docs/architecture.archify.md",
-    "sha256": "1611cfce7c62612394ca2aac438f92e0bdfee8d8972d141a98ef8c9b5e1d9c2d",
-    "bytes": 3409
+    "sha256": "42fe71b8d133dd5822ed7e4d30c6d9533de16d3acf0d32f049949f55afd5dfb5",
+    "bytes": 3881
   },
   "artifact": {
     "path": "/mnt/data/Code/Personal/spool/docs/architecture.html",
-    "sha256": "2e87e9337c106b51c8ec865af5ef9d6449294df2a499ecec712673abc7a63740",
-    "bytes": 611626
+    "sha256": "a90a3d1143ae34f073c95cfb1511f7de317c1a50a3a4185d5d6afc8a474acbc1",
+    "bytes": 613828
   },
   "stages": {
     "browser-check": {
@@ -42,8 +42,8 @@
         "ok": true,
         "command": "validate",
         "specification": {
-          "sha256": "1611cfce7c62612394ca2aac438f92e0bdfee8d8972d141a98ef8c9b5e1d9c2d",
-          "bytes": 3409
+          "sha256": "42fe71b8d133dd5822ed7e4d30c6d9533de16d3acf0d32f049949f55afd5dfb5",
+          "bytes": 3881
         },
         "validation": {
           "checksPassed": 4,
@@ -58,7 +58,7 @@
     "deliver": {
       "status": "pass",
       "exitCode": 0,
-      "durationMs": 1176,
+      "durationMs": 1049,
       "command": [
         "/mnt/data/.nvm/versions/node/v22.17.1/bin/node",
         "/home/retr0/.agents/skills/archify/bin/archify.mjs",
@@ -72,14 +72,14 @@
       ],
       "receipt": {
         "schemaVersion": 1,
-        "receiptId": "b31b8b30-da30-4392-8a37-0f854c6cb46f",
+        "receiptId": "4892b86a-766a-401b-9409-e1310fa4eb30",
         "ok": true,
         "command": "deliver",
         "type": "explainer",
         "input": "/mnt/data/Code/Personal/spool/docs/architecture.archify.md",
         "output": "/mnt/data/Code/Personal/spool/docs/architecture.html",
         "explainer": {
-          "preparedSha256": "d6e40b1c63d9611cb8d23fa8ca823c40bb98d9aec7d3b0e373ba085ee984367a",
+          "preparedSha256": "5cad2145c9ba7b86883a3c86076f3dc3252ad0193b780bc1ff8c72e54335a93a",
           "dependencies": [
             {
               "kind": "diagram-spec",
@@ -91,12 +91,12 @@
           ]
         },
         "specification": {
-          "sha256": "1611cfce7c62612394ca2aac438f92e0bdfee8d8972d141a98ef8c9b5e1d9c2d",
-          "bytes": 3409
+          "sha256": "42fe71b8d133dd5822ed7e4d30c6d9533de16d3acf0d32f049949f55afd5dfb5",
+          "bytes": 3881
         },
         "artifact": {
-          "sha256": "2e87e9337c106b51c8ec865af5ef9d6449294df2a499ecec712673abc7a63740",
-          "bytes": 611626
+          "sha256": "a90a3d1143ae34f073c95cfb1511f7de317c1a50a3a4185d5d6afc8a474acbc1",
+          "bytes": 613828
         },
         "validation": {
           "checksPassed": 4,
@@ -122,7 +122,7 @@
     "check": {
       "status": "pass",
       "exitCode": 0,
-      "durationMs": 508,
+      "durationMs": 451,
       "command": [
         "/mnt/data/.nvm/versions/node/v22.17.1/bin/node",
         "/home/retr0/.agents/skills/archify/bin/archify.mjs",
@@ -135,8 +135,8 @@
         "file": "/mnt/data/Code/Personal/spool/docs/architecture.html",
         "family": "explainer",
         "artifact": {
-          "sha256": "2e87e9337c106b51c8ec865af5ef9d6449294df2a499ecec712673abc7a63740",
-          "bytes": 611626
+          "sha256": "a90a3d1143ae34f073c95cfb1511f7de317c1a50a3a4185d5d6afc8a474acbc1",
+          "bytes": 613828
         },
         "checks": [
           {
@@ -180,7 +180,7 @@
               "id": "spool-flow",
               "receipt": {
                 "ok": true,
-                "file": "/tmp/archify-explainer-check-js0sBn/child.html",
+                "file": "/tmp/archify-explainer-check-JcMwDt/child.html",
                 "artifact": {
                   "sha256": "5466609962741b582f2ecbe5ed667c7449332cc1e2538d93834acfdd3db33e2c",
                   "bytes": 934570
@@ -307,7 +307,7 @@
         },
         "diagnostics": [],
         "provenance": "current",
-        "deliveryReceiptId": "b31b8b30-da30-4392-8a37-0f854c6cb46f"
+        "deliveryReceiptId": "4892b86a-766a-401b-9409-e1310fa4eb30"
       }
     }
   },
@@ -321,8 +321,8 @@
     "summaryReceipt": "/mnt/data/Code/Personal/spool/docs/architecture.finalize-summary.json"
   },
   "visualReview": "not-requested",
-  "finishedAt": "2026-12-16T21:40:42.424Z",
-  "durationMs": 1895,
+  "finishedAt": "2026-12-18T19:56:14.678Z",
+  "durationMs": 1690,
   "update": {
     "status": "unavailable",
     "installedVersion": null,

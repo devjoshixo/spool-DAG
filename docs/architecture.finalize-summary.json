@@ -7,13 +7,13 @@
   "quality": "showcase",
   "specification": {
     "path": "/mnt/data/Code/Personal/spool/docs/architecture.archify.md",
-    "sha256": "1611cfce7c62612394ca2aac438f92e0bdfee8d8972d141a98ef8c9b5e1d9c2d",
-    "bytes": 3409
+    "sha256": "42fe71b8d133dd5822ed7e4d30c6d9533de16d3acf0d32f049949f55afd5dfb5",
+    "bytes": 3881
   },
   "artifact": {
     "path": "/mnt/data/Code/Personal/spool/docs/architecture.html",
-    "sha256": "2e87e9337c106b51c8ec865af5ef9d6449294df2a499ecec712673abc7a63740",
-    "bytes": 611626
+    "sha256": "a90a3d1143ae34f073c95cfb1511f7de317c1a50a3a4185d5d6afc8a474acbc1",
+    "bytes": 613828
   },
   "gates": {
     "validate": "pass",
@@ -32,7 +32,7 @@
     "summaryReceipt": "/mnt/data/Code/Personal/spool/docs/architecture.finalize-summary.json"
   },
   "visualReview": "not-requested",
-  "durationMs": 1895,
+  "durationMs": 1690,
   "browserCheck": {
     "requested": false,
     "ran": false

@@ -2,11 +2,12 @@
 
 **Spool** executes multi-step DAG workflows in Go from a validated dependency graph to crash-safe distributed workers, Saga rollbacks, and chaos-tested observability.
 
-- **M1 (In-memory DAG):** `Validate` compiles a topological `Plan`; `Engine.Run` executes ready steps concurrently with fail-fast default, `DrainOnFail`, panic recovery, and `RunResult`.
-- **M2 (Durability & Retries):** `SQLiteStore` (`workflows`, `steps`, `dlq`) persists step state across crashes; `Engine` retries transient errors with exponential backoff + Equal Jitter, skips `NonRetryable`, writes exhausted steps to DLQ, and recovers via `Resume` / `ResumeAll`.
-- **M3 to M5 next:** Distributed worker SDK with leases + fencing tokens, reverse Saga rollbacks, Prometheus metrics, and `SIGKILL` chaos benchmarks.
+- **M1 (In-memory DAG):** `Validate` compiles a topological `Plan` via Kahn's algorithm with fail-fast default, `DrainOnFail`, and panic recovery.
+- **M2 (Durability & Retries):** `SQLiteStore` persists state across crashes; `Engine` retries transient errors with exponential backoff + Equal Jitter, skips `NonRetryable`, and routes exhausted steps to DLQ.
+- **M3 (Distributed Workers & Leases):** `Submit` / `Trigger` split template (`WorkflowID`) from execution (`RunID`); distributed `Worker.Run` pools claim ready steps (`pending_deps = 0`) via `BEGIN IMMEDIATE`, renew timed leases with heartbeats, fence zombies via monotonic `fence_token`, and reclaim expired leases via `ReapExpiredLeases`.
+- **M4 to M5 next:** Reverse-dependency Saga compensating rollbacks, Prometheus metrics, `SIGKILL` chaos tests, and `pprof` benchmarks.
 
-@answer scope="Spool M1-M5 plan · M2 complete"
+@answer scope="Spool M1-M5 plan · M3 complete"
 @meta locale=en style=clean
 
 ## How does a workflow move through Spool? {#execution-flow}
@@ -31,11 +32,11 @@
 | worker > rollback | terminal fail | dashed |
 
 @steps id=flow-steps
-| step-submit | Caller submits DAG | Flat list of steps, dependencies, JSON payloads, and registered Go handlers. | spool-flow | submit |
+| step-submit | Caller submits DAG template | `Submit` validates and stores the workflow template (`WorkflowID`); `Trigger` creates an isolated `RunID` and seeds root steps (`pending_deps = 0`). | spool-flow | submit |
 | step-validate | M1 Validator checks graph | Rejects empty IDs, duplicate steps or dependencies, missing targets, unknown handlers, and cycles. | spool-flow | validate |
-| step-schedule | M1 Runner executes DAG | Launches steps when `in-degree` reaches zero; fail-fast cancels siblings by default. | spool-flow | schedule |
-| step-persist | M2 Store saves snapshots | Persists step state and retries with exponential backoff, jitter, and DLQ. | spool-flow | persist |
-| step-lease | M3 Leases prevent split-brain | Workers renew leases via heartbeats; monotonic fencing tokens reject stale zombie writes. | spool-flow | lease |
+| step-schedule | DB-as-queue unlocks dependents | Completing a step decrements `pending_deps` on its `dependents`, unlocking downstream steps without a central coordinator. | spool-flow | schedule |
+| step-persist | M2-M3 Store saves state & DLQ | `SQLiteStore` (`workflows`, `runs`, `steps`, `dlq`) persists transitions, backoff + Equal Jitter retries, and DLQ entries. | spool-flow | persist |
+| step-lease | M3 Leases & Reaper prevent split-brain | Workers renew leases via heartbeats; monotonic `fence_token` rejects stale zombies; `ReapExpiredLeases` reclaims crashed workers' steps. | spool-flow | lease |
 | step-rollback | M4 Saga undoes partial work | Walks completed upstream steps in reverse dependency order to run compensating handlers. | spool-flow | rollback |
 
 ## What each milestone adds {#milestones}
@@ -43,8 +44,8 @@
 | Milestone | Core capability | Status |
 | --- | --- | --- |
 | M1 Slice 1 | `types.go` and `validate.go` (Kahn's algorithm, 15 `-race` subtests) | Done {good:Built} |
-| M1 Slice 2 | `engine.go`: parallel runner, fail-fast default, `DrainOnFail`, panic recovery, `RunResult` | Done {good:Built} |
-| M2 | `store.go` & `sqlite.go`: SQLite WAL store, backoff + Equal Jitter retries, `NonRetryable`, DLQ, `Resume`/`ResumeAll` | Done {good:Built} |
-| M3 | Distributed worker SDK, `RunID`, timed leases, heartbeats, fencing tokens | Next {caution:Up Next} |
-| M4 | Reverse-dependency Saga compensating rollbacks | Planned |
+| M1 Slice 2 | Parallel DAG runner, fail-fast default, `DrainOnFail`, panic recovery | Done {good:Built} |
+| M2 | `store.go` & `sqlite.go`: SQLite WAL store, backoff + Equal Jitter retries, `NonRetryable`, DLQ | Done {good:Built} |
+| M3 | `Submit`/`Trigger`/`GetRun`/`ListRuns`, `Worker.Run`, `BEGIN IMMEDIATE`, leases, heartbeats, `fence_token`, `ReapExpiredLeases` | Done {good:Built} |
+| M4 | Reverse-dependency Saga compensating rollbacks | Next {caution:Up Next} |
 | M5 | Prometheus `queue_depth` and `scheduling_lag`, `SIGKILL` chaos tests, `pprof` | Planned |
