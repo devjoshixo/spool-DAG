@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "command": "finalize",
+  "status": "pass",
+  "type": "explainer",
+  "quality": "showcase",
+  "specification": {
+    "path": "/mnt/data/Code/Personal/spool/docs/architecture.archify.md",
+    "sha256": "1611cfce7c62612394ca2aac438f92e0bdfee8d8972d141a98ef8c9b5e1d9c2d",
+    "bytes": 3409
+  },
+  "artifact": {
+    "path": "/mnt/data/Code/Personal/spool/docs/architecture.html",
+    "sha256": "2e87e9337c106b51c8ec865af5ef9d6449294df2a499ecec712673abc7a63740",
+    "bytes": 611626
+  },
+  "gates": {
+    "validate": "pass",
+    "deliver": "pass",
+    "check": "pass",
+    "browser-check": "not-run"
+  },
+  "diagnostics": [],
+  "diagnosticSummary": {
+    "total": 0,
+    "shown": 0,
+    "truncated": false
+  },
+  "evidence": {
+    "receipt": "/mnt/data/Code/Personal/spool/docs/architecture.finalize.json",
+    "summaryReceipt": "/mnt/data/Code/Personal/spool/docs/architecture.finalize-summary.json"
+  },
+  "visualReview": "not-requested",
+  "durationMs": 1895,
+  "browserCheck": {
+    "requested": false,
+    "ran": false
+  }
+}

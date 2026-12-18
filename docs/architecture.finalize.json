@@ -1,0 +1,337 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "command": "finalize",
+  "status": "pass",
+  "type": "explainer",
+  "quality": "showcase",
+  "startedAt": "2026-12-16T21:40:40.529Z",
+  "specification": {
+    "path": "/mnt/data/Code/Personal/spool/docs/architecture.archify.md",
+    "sha256": "1611cfce7c62612394ca2aac438f92e0bdfee8d8972d141a98ef8c9b5e1d9c2d",
+    "bytes": 3409
+  },
+  "artifact": {
+    "path": "/mnt/data/Code/Personal/spool/docs/architecture.html",
+    "sha256": "2e87e9337c106b51c8ec865af5ef9d6449294df2a499ecec712673abc7a63740",
+    "bytes": 611626
+  },
+  "stages": {
+    "browser-check": {
+      "status": "not-run",
+      "execution": "not-requested"
+    },
+    "validate": {
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": null,
+      "execution": "embedded-in-deliver",
+      "command": [
+        "/mnt/data/.nvm/versions/node/v22.17.1/bin/node",
+        "/home/retr0/.agents/skills/archify/bin/archify.mjs",
+        "deliver",
+        "explainer",
+        "/mnt/data/Code/Personal/spool/docs/architecture.archify.md",
+        "/mnt/data/Code/Personal/spool/docs/architecture.html",
+        "--quality",
+        "showcase",
+        "--json"
+      ],
+      "receipt": {
+        "schemaVersion": 1,
+        "ok": true,
+        "command": "validate",
+        "specification": {
+          "sha256": "1611cfce7c62612394ca2aac438f92e0bdfee8d8972d141a98ef8c9b5e1d9c2d",
+          "bytes": 3409
+        },
+        "validation": {
+          "checksPassed": 4,
+          "checkCount": 4,
+          "compositionProfile": "showcase",
+          "compositionStatus": "pass",
+          "errors": 0,
+          "warnings": 0
+        }
+      }
+    },
+    "deliver": {
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": 1176,
+      "command": [
+        "/mnt/data/.nvm/versions/node/v22.17.1/bin/node",
+        "/home/retr0/.agents/skills/archify/bin/archify.mjs",
+        "deliver",
+        "explainer",
+        "/mnt/data/Code/Personal/spool/docs/architecture.archify.md",
+        "/mnt/data/Code/Personal/spool/docs/architecture.html",
+        "--quality",
+        "showcase",
+        "--json"
+      ],
+      "receipt": {
+        "schemaVersion": 1,
+        "receiptId": "b31b8b30-da30-4392-8a37-0f854c6cb46f",
+        "ok": true,
+        "command": "deliver",
+        "type": "explainer",
+        "input": "/mnt/data/Code/Personal/spool/docs/architecture.archify.md",
+        "output": "/mnt/data/Code/Personal/spool/docs/architecture.html",
+        "explainer": {
+          "preparedSha256": "d6e40b1c63d9611cb8d23fa8ca823c40bb98d9aec7d3b0e373ba085ee984367a",
+          "dependencies": [
+            {
+              "kind": "diagram-spec",
+              "id": "spool-flow",
+              "inline": true,
+              "sha256": "3a4c93eb1ebb7eb08f3e0a464cad497aef18c536ad3b399ac33df0a9d7d60975",
+              "bytes": 1489
+            }
+          ]
+        },
+        "specification": {
+          "sha256": "1611cfce7c62612394ca2aac438f92e0bdfee8d8972d141a98ef8c9b5e1d9c2d",
+          "bytes": 3409
+        },
+        "artifact": {
+          "sha256": "2e87e9337c106b51c8ec865af5ef9d6449294df2a499ecec712673abc7a63740",
+          "bytes": 611626
+        },
+        "validation": {
+          "checksPassed": 4,
+          "checkCount": 4,
+          "compositionProfile": "showcase",
+          "compositionStatus": "pass",
+          "errors": 0,
+          "warnings": 0
+        },
+        "update": {
+          "status": "unavailable",
+          "installedVersion": null,
+          "availableVersion": null,
+          "releaseNotes": null,
+          "checkedAt": null,
+          "source": null,
+          "noticeRequired": false,
+          "noticeText": null,
+          "reason": "disabled"
+        }
+      }
+    },
+    "check": {
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": 508,
+      "command": [
+        "/mnt/data/.nvm/versions/node/v22.17.1/bin/node",
+        "/home/retr0/.agents/skills/archify/bin/archify.mjs",
+        "check",
+        "/mnt/data/Code/Personal/spool/docs/architecture.html",
+        "--require-provenance"
+      ],
+      "receipt": {
+        "ok": true,
+        "file": "/mnt/data/Code/Personal/spool/docs/architecture.html",
+        "family": "explainer",
+        "artifact": {
+          "sha256": "2e87e9337c106b51c8ec865af5ef9d6449294df2a499ecec712673abc7a63740",
+          "bytes": 611626
+        },
+        "checks": [
+          {
+            "name": "explainer_structure",
+            "ok": true,
+            "details": [
+              "41 unique DOM IDs"
+            ]
+          },
+          {
+            "name": "explainer_payload_identity",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "explainer_dependencies",
+            "ok": true,
+            "details": [
+              "1 frozen dependencies"
+            ]
+          },
+          {
+            "name": "explainer_native_diagrams",
+            "ok": true,
+            "details": [
+              "spool-flow: pass"
+            ]
+          }
+        ],
+        "composition": {
+          "schemaVersion": 1,
+          "profile": "showcase",
+          "status": "pass",
+          "summary": {
+            "errors": 0,
+            "warnings": 0
+          },
+          "issues": [],
+          "nativeDiagrams": [
+            {
+              "id": "spool-flow",
+              "receipt": {
+                "ok": true,
+                "file": "/tmp/archify-explainer-check-js0sBn/child.html",
+                "artifact": {
+                  "sha256": "5466609962741b582f2ecbe5ed667c7449332cc1e2538d93834acfdd3db33e2c",
+                  "bytes": 934570
+                },
+                "checks": [
+                  {
+                    "name": "single_svg",
+                    "ok": true,
+                    "details": [
+                      "found 1 <svg> block(s)"
+                    ]
+                  },
+                  {
+                    "name": "finite_svg",
+                    "ok": true,
+                    "details": []
+                  },
+                  {
+                    "name": "orthogonal_arrows",
+                    "ok": true,
+                    "details": []
+                  },
+                  {
+                    "name": "label_route_clearance",
+                    "ok": true,
+                    "details": []
+                  },
+                  {
+                    "name": "relationship_crossings",
+                    "ok": true,
+                    "details": []
+                  },
+                  {
+                    "name": "relationship_corridors",
+                    "ok": true,
+                    "details": []
+                  },
+                  {
+                    "name": "container_border_runs",
+                    "ok": true,
+                    "details": []
+                  },
+                  {
+                    "name": "route_rhythm",
+                    "ok": true,
+                    "details": []
+                  },
+                  {
+                    "name": "legend_clearance",
+                    "ok": true,
+                    "details": []
+                  }
+                ],
+                "composition": {
+                  "schemaVersion": 1,
+                  "profile": "showcase",
+                  "status": "pass",
+                  "summary": {
+                    "errors": 0,
+                    "warnings": 0
+                  },
+                  "metrics": {
+                    "properCrossings": 0,
+                    "resolvedCrossovers": 0,
+                    "ambiguousCorridors": 0,
+                    "arrowheadCollisions": 0,
+                    "containerBorderRuns": 0,
+                    "labelRouteClearanceIssues": 0,
+                    "labelCanvasOverflowIssues": 0,
+                    "minLabelRouteClearance": 10,
+                    "desktopReadabilityIssues": 0,
+                    "viewportHeightIssues": 0,
+                    "minProjectedNodeTextPx": 8,
+                    "maxBends": 0,
+                    "routesOverSuggestedBends": 0,
+                    "maxStretch": 1,
+                    "routesOverSuggestedStretch": 0,
+                    "minSegmentPx": 8,
+                    "minInteriorSegmentPx": null,
+                    "shortSegmentCount": 2,
+                    "shortEndpointSegmentCount": 2,
+                    "shortInteriorSegmentCount": 0,
+                    "microSegmentCount": 0
+                  },
+                  "suggestedLimits": {
+                    "bendsPerRelationship": 2,
+                    "stretch": 1.35,
+                    "segmentPx": 16,
+                    "microSegmentPx": 8
+                  },
+                  "routeReview": {
+                    "crossings": [],
+                    "detours": []
+                  },
+                  "leadingSpace": {
+                    "measured": false,
+                    "reviewSuggested": false
+                  },
+                  "desktopReadability": {
+                    "budgetBasis": "legacy-930",
+                    "readerContract": "declared-wide-v1",
+                    "availableDiagramWidth": 930,
+                    "actualBudgetPx": 930,
+                    "limit": "legacy",
+                    "requestedTargetPx": null,
+                    "requestedTargetMet": null,
+                    "hardFloorPx": 6,
+                    "hardFloorMet": true,
+                    "minimumOwner": {
+                      "kind": "edge",
+                      "id": "lease-to-worker-1",
+                      "from": "lease",
+                      "to": "worker"
+                    },
+                    "minimumSourceTextPx": 8,
+                    "minimumProjectedTextPx": 8,
+                    "semanticTextCount": 12
+                  },
+                  "issues": []
+                }
+              }
+            }
+          ]
+        },
+        "diagnostics": [],
+        "provenance": "current",
+        "deliveryReceiptId": "b31b8b30-da30-4392-8a37-0f854c6cb46f"
+      }
+    }
+  },
+  "browserCheck": {
+    "requested": false,
+    "ran": false
+  },
+  "diagnostics": [],
+  "evidence": {
+    "receipt": "/mnt/data/Code/Personal/spool/docs/architecture.finalize.json",
+    "summaryReceipt": "/mnt/data/Code/Personal/spool/docs/architecture.finalize-summary.json"
+  },
+  "visualReview": "not-requested",
+  "finishedAt": "2026-12-16T21:40:42.424Z",
+  "durationMs": 1895,
+  "update": {
+    "status": "unavailable",
+    "installedVersion": null,
+    "availableVersion": null,
+    "releaseNotes": null,
+    "checkedAt": null,
+    "source": null,
+    "noticeRequired": false,
+    "noticeText": null,
+    "reason": "cache-unavailable"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "b31b8b30-da30-4392-8a37-0f854c6cb46f",
+  "status": "current",
+  "command": "deliver",
+  "type": "explainer",
+  "input": "/mnt/data/Code/Personal/spool/docs/architecture.archify.md",
+  "output": "/mnt/data/Code/Personal/spool/docs/architecture.html",
+  "specification": {
+    "sha256": "1611cfce7c62612394ca2aac438f92e0bdfee8d8972d141a98ef8c9b5e1d9c2d",
+    "bytes": 3409
+  },
+  "artifact": {
+    "sha256": "2e87e9337c106b51c8ec865af5ef9d6449294df2a499ecec712673abc7a63740",
+    "bytes": 611626
+  },
+  "explainer": {
+    "preparedSha256": "d6e40b1c63d9611cb8d23fa8ca823c40bb98d9aec7d3b0e373ba085ee984367a",
+    "dependencies": [
+      {
+        "kind": "diagram-spec",
+        "id": "spool-flow",
+        "inline": true,
+        "sha256": "3a4c93eb1ebb7eb08f3e0a464cad497aef18c536ad3b399ac33df0a9d7d60975",
+        "bytes": 1489
+      }
+    ]
+  }
+}
